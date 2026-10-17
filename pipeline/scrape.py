@@ -32,9 +32,11 @@ def _clean(text: str) -> str:
     return " ".join(text.split())
 
 
-# --- Imedi (imedinews.ge) -------------------------------------------------------
+# --- Imedi (imedi.ge) ------------------------------------------------------------
 
-_IMEDI_BASE = "https://imedinews.ge"
+# Imedi moved from imedinews.ge to imedi.ge in October 2026 and redesigned the
+# archive page; the old address now just redirects here.
+_IMEDI_BASE = "https://imedi.ge"
 _KA_MONTHS = {
     "იანვარი": 1,
     "თებერვალი": 2,
@@ -55,7 +57,9 @@ _IMEDI_DATE_RE = re.compile(r"(\d{1,2})\s+(\S+)\s+(\d{4}).*?(\d{1,2}):(\d{2})", 
 
 def _imedi_published_at(card) -> datetime | None:
     """Parse Imedi's local date/time into an aware UTC datetime, or None if unreadable."""
-    date_el = card.select_one("p.date")
+    # The date shares a line with the category ("პოლიტიკა · 17 ოქტომბერი 2026, 11:28")
+    # and the markup carries only layout classes, so we search the card's <p> text.
+    date_el = card.select_one("p")
     if not date_el:
         return None
     match = _IMEDI_DATE_RE.search(date_el.get_text(" ", strip=True))
@@ -73,12 +77,17 @@ def _imedi_published_at(card) -> datetime | None:
 
 
 def parse_imedi(html: bytes, source_id: int) -> list[Article]:
-    """Extract headlines from Imedi's archive page (imedinews.ge/ge/archive)."""
+    """Extract headlines from Imedi's archive page (imedi.ge/archive).
+
+    The site is styled with utility classes only (Tailwind), which change with any
+    redesign, so we match on structure instead: an article card is a link into an
+    article path ("/ge/<category>/<id>/<slug>") that wraps an <h3> headline.
+    """
     soup = BeautifulSoup(html, "html.parser")
     articles: list[Article] = []
-    for card in soup.select("a.single-item"):
+    for card in soup.select('a[href*="/ge/"]'):
         href = (card.get("href") or "").strip()
-        title_el = card.select_one("h3.title")
+        title_el = card.select_one("h3")
         headline = _clean(title_el.get_text()) if title_el else ""
         if not href or not headline:
             continue
@@ -147,6 +156,6 @@ class Scraper:
 
 
 SCRAPERS: dict[str, Scraper] = {
-    "imedi": Scraper("https://imedinews.ge/ge/archive", parse_imedi),
+    "imedi": Scraper("https://imedi.ge/archive", parse_imedi),
     "formula": Scraper("https://formulanews.ge/Category/All", parse_formula),
 }

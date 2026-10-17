@@ -34,21 +34,21 @@ def test_imedi_finds_every_card(imedi):
 def test_imedi_georgian_headlines_survive_intact(imedi):
     """Encoding check: Georgian script must round-trip, not turn into mojibake."""
     assert imedi[0].headline == (
-        "უკრაინის გენერალური შტაბი სირსკის თანამდებობიდან "
-        "გადაყენების შესახებ გავრცელებულ ცნობებს უარყოფს"
+        "ვატიკანში, წმინდა აგათას ტაძარში, ბათუმის სახელმწიფო "
+        "მუსიკალური ცენტრის კაპელას სოლო კონცერტი გაიმართა"
     )
     assert all(a.headline.strip() == a.headline and a.headline for a in imedi)
 
 
 def test_imedi_urls_are_absolute_and_unique(imedi):
     urls = [a.url for a in imedi]
-    assert all(u.startswith("https://imedinews.ge/ge/") for u in urls)
+    assert all(u.startswith("https://imedi.ge/ge/") for u in urls)
     assert len(set(urls)) == len(urls)
 
 
 def test_imedi_local_time_is_converted_to_utc(imedi):
-    """Imedi prints Tbilisi time (UTC+4); we store UTC. 00:23 local → 20:23 prior day."""
-    assert imedi[0].published_at == datetime(2026, 7, 20, 20, 23, tzinfo=UTC)
+    """Imedi prints Tbilisi time (UTC+4); we store UTC. 11:30 local → 07:30 UTC."""
+    assert imedi[0].published_at == datetime(2026, 10, 17, 7, 30, tzinfo=UTC)
     assert all(a.published_at.tzinfo is UTC for a in imedi)
 
 
@@ -59,20 +59,19 @@ def test_imedi_source_id_is_attached(imedi):
 def test_imedi_row_shape_matches_articles_table(imedi):
     row = imedi[0].to_row()
     assert set(row) == {"source_id", "headline", "url", "published_at"}
-    assert row["published_at"] == "2026-07-20T20:23:00+00:00"
+    assert row["published_at"] == "2026-10-17T07:30:00+00:00"
 
 
 def test_imedi_skips_a_card_with_no_title():
     """A card missing its headline cannot be stored — dropped, not inserted half-formed."""
-    html = b'<a href="/ge/politika/1/x" class="single-item"><div class="info-wrap"></div></a>'
+    html = b'<a href="/ge/politika/1/x" class="group"><div class="flex"></div></a>'
     assert parse_imedi(html, IMEDI_ID) == []
 
 
 def test_imedi_unreadable_date_keeps_the_article():
     """A headline is worth storing even when the date is missing or unparseable."""
     html = (
-        '<a href="/ge/politika/1/x" class="single-item">'
-        '<p class="date">not a date</p><h3 class="title">სათაური</h3></a>'
+        '<a href="/ge/politika/1/x" class="group"><p>not a date</p><h3>სათაური</h3></a>'
     ).encode()
     (article,) = parse_imedi(html, IMEDI_ID)
     assert article.published_at is None
