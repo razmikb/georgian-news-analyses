@@ -11,10 +11,18 @@ Every run ends with a plain-language summary the user can paste into a chat.
 import argparse
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from pipeline import db, scrape
 from pipeline.fetch import fetch
 from pipeline.rss import parse_feed
+
+# How long a source may go without a single new headline before a failed or empty
+# fetch turns the run red. Sites block us or fall over for an hour now and then
+# (Imedi 403/502, On.ge 500); the next run almost always works, so a one-off blip
+# is reported in the summary but does not email us. Every outlet we follow publishes
+# daily, so two days of silence means something is really broken.
+QUIET_LIMIT = timedelta(hours=48)
 
 
 def _force_utf8_output() -> None:
@@ -37,12 +45,41 @@ class SourceResult:
     added: int = 0
     error: str | None = None
     dry_run: bool = False
+    # When we last stored a new headline from this source; looked up only when this
+    # run had a problem. None means never (or the lookup itself failed).
+    last_new: datetime | None = None
+
+    @property
+    def had_problem(self) -> bool:
+        return bool(self.error) or self.found == 0
+
+    def needs_alert(self, now: datetime) -> bool:
+        """True if this problem is worth a red run: it's not just a one-off blip.
+
+        A dry run has no database to check against, so any problem counts.
+        """
+        if not self.had_problem:
+            return False
+        if self.dry_run or self.last_new is None:
+            return True
+        return now - self.last_new > QUIET_LIMIT
+
+    def _quiet_note(self) -> str:
+        if self.dry_run:
+            return ""
+        if self.last_new is None:
+            return " (nothing new on record from this source)"
+        hours = int((datetime.now(UTC) - self.last_new).total_seconds() // 3600)
+        return f" (last new headline {hours}h ago)"
 
     def line(self) -> str:
         if self.error:
-            return f"  {self.name}: FAILED — {self.error}"
+            return f"  {self.name}: FAILED — {self.error}{self._quiet_note()}"
         if self.found == 0:
-            return f"  {self.name}: 0 headlines found — feed is probably broken, needs a look"
+            return (
+                f"  {self.name}: 0 headlines found — feed is probably broken, needs a look"
+                f"{self._quiet_note()}"
+            )
         if self.dry_run:
             # Nothing was written, so we genuinely don't know what is new.
             return f"  {self.name}: {self.found} headlines found (nothing written)"
@@ -88,6 +125,12 @@ def ingest_source(source: dict, *, dry_run: bool) -> SourceResult:
         result.added = db.count_articles(source["id"]) - before
     except Exception as exc:  # noqa: BLE001 — per-source isolation is the whole point
         result.error = f"{type(exc).__name__}: {exc}"
+
+    if result.had_problem and not dry_run:
+        try:
+            result.last_new = db.last_fetched_at(source["id"])
+        except Exception:  # noqa: BLE001 — can't tell, so leave None and alert
+            pass
     return result
 
 
@@ -127,11 +170,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  Skipped (no feed and no scraper yet): {', '.join(skipped)}")
 
     failed = [r for r in results if r.error]
-    empty = [r for r in results if not r.error and r.found == 0]
     print(f"\n{len(results) - len(failed)} source(s) OK, {len(failed)} failed.")
 
-    # Non-zero exit makes GitHub Actions go red and email us.
-    return 1 if failed or empty else 0
+    # Non-zero exit makes GitHub Actions go red and email us — but only for a source
+    # that has gone quiet for QUIET_LIMIT, not for a one-off blip (see QUIET_LIMIT).
+    now = datetime.now(UTC)
+    alerts = [r for r in results if r.needs_alert(now)]
+    blips = [r for r in results if r.had_problem and not r.needs_alert(now)]
+    if blips:
+        names = ", ".join(r.name for r in blips)
+        print(f"Not alerting for {names}: one-off problem, will retry next run.")
+    if alerts:
+        names = ", ".join(r.name for r in alerts)
+        print(f"ALERT — needs a look: {names}")
+    return 1 if alerts else 0
 
 
 if __name__ == "__main__":

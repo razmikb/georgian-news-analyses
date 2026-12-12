@@ -4,7 +4,8 @@
 #   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 # The service-role key is a write key — it lives only here and in the local .env.
 #
-# A red run means at least one source failed or returned nothing, and GitHub emails us.
+# A red run means a source has failed or come back empty AND has given us nothing new
+# for 48 hours, and GitHub emails us. A one-off blip only shows in the run summary.
 
 name: Ingest
 

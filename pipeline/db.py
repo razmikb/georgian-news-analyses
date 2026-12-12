@@ -4,6 +4,7 @@ Uses the service-role key, which bypasses row-level security — the pipeline is
 only writer. The frontend uses the anon key and can only read.
 """
 
+from datetime import datetime
 from functools import lru_cache
 
 from supabase import Client, create_client
@@ -40,6 +41,21 @@ def count_articles(source_id: int) -> int:
         .execute()
     )
     return result.count or 0
+
+
+def last_fetched_at(source_id: int) -> datetime | None:
+    """When we last stored a new headline from a source, or None if we never have."""
+    rows = (
+        client()
+        .table("articles")
+        .select("fetched_at")
+        .eq("source_id", source_id)
+        .order("fetched_at", desc=True)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return datetime.fromisoformat(rows[0]["fetched_at"]) if rows else None
 
 
 def insert_articles(articles: list[Article]) -> None:
