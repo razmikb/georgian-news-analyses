@@ -58,6 +58,14 @@ def last_fetched_at(source_id: int) -> datetime | None:
     return datetime.fromisoformat(rows[0]["fetched_at"]) if rows else None
 
 
+def known_urls(urls: list[str]) -> set[str]:
+    """Which of these article URLs we already hold (read-only; safe in a dry run)."""
+    if not urls:
+        return set()
+    rows = client().table("articles").select("url").in_("url", urls).execute().data
+    return {row["url"] for row in rows}
+
+
 def insert_articles(articles: list[Article]) -> None:
     """Insert headlines, silently skipping any URL we already have.
 

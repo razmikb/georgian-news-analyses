@@ -103,7 +103,7 @@ def _fetch_and_parse(source: dict) -> list:
     """
     scraper = scrape.SCRAPERS.get(source["slug"])
     if scraper:
-        return scraper.parse(fetch(scraper.listing_url), source["id"])
+        return scrape.collect(scraper, source["id"], fetch=fetch, known_urls=db.known_urls)
     return parse_feed(fetch(source["feed_url"]), source["id"])
 
 

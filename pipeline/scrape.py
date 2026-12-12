@@ -12,6 +12,7 @@ running. A scraper that yields 0 articles is the signal its selectors need a loo
 """
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -141,6 +142,10 @@ def parse_formula(html: bytes, source_id: int) -> list[Article]:
 # --- Registry -------------------------------------------------------------------
 
 
+# Pause between extra listing pages, so we read like a person paging, not a bot.
+PAGE_PAUSE_SECONDS = 3.0
+
+
 @dataclass(frozen=True)
 class Scraper:
     """Where a scraped source's listing lives, and how to parse it.
@@ -153,9 +158,56 @@ class Scraper:
 
     listing_url: str
     parse: Callable[[bytes, int], list[Article]]
+    # For a listing that only shows the latest few stories (Imedi: 20, about two
+    # hours of news), how to address older pages, and how many we may read per run.
+    page_url: Callable[[int], str] | None = None
+    max_pages: int = 1
+
+
+def collect(
+    scraper: Scraper,
+    source_id: int,
+    *,
+    fetch: Callable[..., bytes],
+    known_urls: Callable[[list[str]], set[str]],
+) -> list[Article]:
+    """Read the listing, paging back until we reach headlines we already have.
+
+    Paging stops at the first page holding a URL we've stored before (we've caught up),
+    an empty page, or `max_pages` — whichever comes first. Page 1 failing is a real
+    failure and raises; a later page failing just ends paging with what we have, since
+    the next run picks up where this one stopped. Later pages get a single attempt, so
+    a blocked page costs seconds, not the minutes the full retry schedule takes.
+    """
+    articles = scraper.parse(fetch(scraper.listing_url), source_id)
+    if not scraper.page_url or not articles or known_urls([a.url for a in articles]):
+        return articles
+
+    seen = {a.url for a in articles}
+    for page in range(2, scraper.max_pages + 1):
+        time.sleep(PAGE_PAUSE_SECONDS)
+        try:
+            batch = scraper.parse(fetch(scraper.page_url(page), retries=1), source_id)
+        except Exception:  # noqa: BLE001 — keep what we have; next run catches up
+            break
+        # Stories published while we page push older ones down, so a page can repeat
+        # a few we just read; those don't count.
+        fresh = [a for a in batch if a.url not in seen]
+        if not fresh:
+            break
+        articles += fresh
+        seen.update(a.url for a in fresh)
+        if known_urls([a.url for a in fresh]):
+            break
+    return articles
 
 
 SCRAPERS: dict[str, Scraper] = {
-    "imedi": Scraper("https://imedi.ge/archive", parse_imedi),
+    "imedi": Scraper(
+        "https://imedi.ge/archive",
+        parse_imedi,
+        page_url=lambda n: f"https://imedi.ge/archive?page={n}",
+        max_pages=10,
+    ),
     "formula": Scraper("https://formulanews.ge/Category/All", parse_formula),
 }
